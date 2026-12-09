@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/joho/godotenv"
 )
 
 const (
@@ -23,6 +25,7 @@ const (
 	MaxPublicProductResults    = 50
 	activeEncryptionVersionEnv = "DATA_ENCRYPTION_ACTIVE_VERSION"
 	encryptionKeyEnvPrefix     = "DATA_ENCRYPTION_KEY_"
+	downloadSigningKeyEnv      = "DOWNLOAD_SIGNING_KEY"
 )
 
 type Config struct {
@@ -36,6 +39,7 @@ type Config struct {
 	MaxPublicProductResults    int
 	ActiveEncryptionKeyVersion string
 	EncryptionKeys             map[string][32]byte
+	DownloadSigningKey         [32]byte
 }
 
 type AttackerLabConfig struct {
@@ -43,11 +47,19 @@ type AttackerLabConfig struct {
 }
 
 func Load(workingDirectory string) (Config, error) {
-	return Parse(processEnvironment(), workingDirectory)
+	environment, err := loadEnvironment(workingDirectory)
+	if err != nil {
+		return Config{}, err
+	}
+	return Parse(environment, workingDirectory)
 }
 
 func LoadAttackerLab(workingDirectory string) (AttackerLabConfig, error) {
-	return ParseAttackerLab(processEnvironment())
+	environment, err := loadEnvironment(workingDirectory)
+	if err != nil {
+		return AttackerLabConfig{}, err
+	}
+	return ParseAttackerLab(environment)
 }
 
 func Parse(environment map[string]string, workingDirectory string) (Config, error) {
@@ -78,6 +90,16 @@ func Parse(environment map[string]string, workingDirectory string) (Config, erro
 		return Config{}, err
 	}
 
+	rawSigningKey, err := requiredValue(environment, downloadSigningKeyEnv)
+	if err != nil {
+		return Config{}, err
+	}
+
+	downloadSigningKey, err := parseEncryptionKey(rawSigningKey, downloadSigningKeyEnv)
+	if err != nil {
+		return Config{}, err
+	}
+
 	databasePath := environment["DATABASE_URL"]
 	if databasePath == "" {
 		databasePath = filepath.Join(workingDirectory, "data", defaultDatabaseFilename)
@@ -94,6 +116,7 @@ func Parse(environment map[string]string, workingDirectory string) (Config, erro
 		MaxPublicProductResults:    MaxPublicProductResults,
 		ActiveEncryptionKeyVersion: activeEncryptionKeyVersion,
 		EncryptionKeys:             encryptionKeys,
+		DownloadSigningKey:         downloadSigningKey,
 	}, nil
 }
 
@@ -106,6 +129,26 @@ func ParseAttackerLab(environment map[string]string) (AttackerLabConfig, error) 
 		return AttackerLabConfig{}, errors.New("ATTACKER_LAB_PORT must be no greater than 65535")
 	}
 	return AttackerLabConfig{Port: port}, nil
+}
+
+func loadEnvironment(workingDirectory string) (map[string]string, error) {
+	environment := make(map[string]string)
+	envPath := filepath.Join(workingDirectory, ".env")
+	if _, err := os.Stat(envPath); err == nil {
+		fileValues, err := godotenv.Read(envPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read .env: %w", err)
+		}
+		for name, value := range fileValues {
+			environment[name] = value
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("failed to check .env: %w", err)
+	}
+	for name, value := range processEnvironment() {
+		environment[name] = value
+	}
+	return environment, nil
 }
 
 func processEnvironment() map[string]string {
