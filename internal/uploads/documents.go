@@ -58,12 +58,26 @@ func detectDocumentType(contents []byte) (string, string, bool) {
 	return "", "", false
 }
 
-func encryptDocument(contents []byte, _ Keyring) (string, bool, error) {
-	return string(contents), false, nil
+func encryptDocument(contents []byte, encryptionKeyring Keyring) (string, bool, error) {
+	if encryptionKeyring == nil {
+		return "", false, errors.New("document encryption requires a configured keyring")
+	}
+	serialized, err := encryptionKeyring.Encrypt(contents)
+	if err != nil {
+		return "", false, fmt.Errorf("encrypt tax document: %w", err)
+	}
+	return serialized, true, nil
 }
 
-func decryptDocument(storedContents string, _ Keyring) ([]byte, error) {
-	return []byte(storedContents), nil
+func decryptDocument(storedContents string, encryptionKeyring Keyring) ([]byte, error) {
+	if encryptionKeyring == nil {
+		return nil, errors.New("document decryption requires a configured keyring")
+	}
+	plaintext, err := encryptionKeyring.Decrypt(storedContents)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt tax document: %w", err)
+	}
+	return plaintext, nil
 }
 
 func writeDocument(storagePath, storedContents string, encrypted bool) error {
