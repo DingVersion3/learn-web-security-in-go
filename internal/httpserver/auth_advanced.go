@@ -225,6 +225,11 @@ func (handler *authHandler) RecoverMFA(responseWriter http.ResponseWriter, reque
 		}
 		return
 	}
+	if passwords.NeedsRehash(user.PasswordHash) {
+		if newHash, err := passwords.Hash(password); err == nil {
+			_ = handler.accounts.UpdatePasswordHash(request.Context(), user.ID, newHash)
+		}
+	}
 	consumed, err := handler.mfa.ConsumeBackupCode(request.Context(), user.ID, backupCode)
 	if err != nil {
 		handler.internalError(responseWriter, request, err)

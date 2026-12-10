@@ -70,6 +70,18 @@ func verifyArgon2id(password, encodedHash string) bool {
 	return subtle.ConstantTimeCompare(candidateKey, storedHash.derivedKey) == 1
 }
 
-func NeedsRehash(string) bool {
-	return false
+func NeedsRehash(encodedHash string) bool {
+	if strings.HasPrefix(encodedHash, "$argon2id$") {
+		storedHash, ok := parseArgon2idHash(encodedHash)
+		if !ok {
+			return false
+		}
+		return storedHash.version != argon2.Version ||
+			storedHash.memoryKiB != argon2idMemoryKiB ||
+			storedHash.iterations != argon2idIterations ||
+			storedHash.parallelism != argon2idParallelism ||
+			len(storedHash.derivedKey) != argon2idKeyLength
+	}
+	_, ok := decodeLegacyHash(encodedHash)
+	return ok
 }
