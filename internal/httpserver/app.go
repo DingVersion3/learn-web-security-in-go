@@ -126,6 +126,7 @@ func New(database *sql.DB, logger *logging.Logger, options Options) (*Applicatio
 		options.MaxUploadBytes,
 	)
 	authenticationHandler := newAuthHandler(accountStore, mfaStore, passwordResetStore, renderer, logger, options.AppOrigin)
+	authenticationHandler.trustedProxyHops = options.TrustedProxyHops
 	passkeyHandler, err := passkeys.NewHandler(
 		options.AppOrigin,
 		accountStore,
@@ -260,6 +261,7 @@ func New(database *sql.DB, logger *logging.Logger, options Options) (*Applicatio
 
 	handler := applyMiddleware(
 		mainMux,
+		requestID,
 		cspNonce,
 		securityHeaders,
 		recoverPanics(logger, renderer),

@@ -3,6 +3,7 @@
 package httpserver
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 
 	"github.com/bootdotdev/learn-web-security/internal/httpx"
 	"github.com/bootdotdev/learn-web-security/internal/logging"
@@ -41,6 +43,22 @@ func cspNonce(next http.Handler) http.Handler {
 		request = request.WithContext(httpx.WithCSPNonce(request.Context(), nonce))
 		next.ServeHTTP(responseWriter, request)
 	})
+}
+
+type requestIDContextKey struct{}
+
+func requestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
+		id := uuid.NewV4()
+		responseWriter.Header().Set("X-Request-ID", id.String())
+		request = request.WithContext(context.WithValue(request.Context(), requestIDContextKey{}, id))
+		next.ServeHTTP(responseWriter, request)
+	})
+}
+
+func requestIDFromContext(ctx context.Context) (uuid.UUID, bool) {
+	id, ok := ctx.Value(requestIDContextKey{}).(uuid.UUID)
+	return id, ok
 }
 
 func securityHeaders(next http.Handler) http.Handler {

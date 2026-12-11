@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"errors"
+	"maps"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -29,12 +30,13 @@ type authPage struct {
 }
 
 type authHandler struct {
-	accounts       *accounts.Store
-	renderer       *templates.Renderer
-	logger         *logging.Logger
-	mfa            *mfa.Store
-	passwordResets *passwordreset.Store
-	appOrigin      string
+	accounts         *accounts.Store
+	renderer         *templates.Renderer
+	logger           *logging.Logger
+	mfa              *mfa.Store
+	passwordResets   *passwordreset.Store
+	appOrigin        string
+	trustedProxyHops int
 }
 
 func newAuthHandler(accountStore *accounts.Store, mfaStore *mfa.Store, passwordResetStore *passwordreset.Store, renderer *templates.Renderer, logger *logging.Logger, appOrigin string) *authHandler {
@@ -299,8 +301,22 @@ func (handler *authHandler) internalError(responseWriter http.ResponseWriter, re
 	}
 }
 
-func (handler *authHandler) logAuthenticationEvent(_ *http.Request, eventName string, fields map[string]any) {
-	_ = handler.logger.Event(eventName, fields)
+func (handler *authHandler) logAuthenticationEvent(request *http.Request, eventName string, fields map[string]any) {
+	record := make(map[string]any, len(fields)+4)
+	maps.Copy(record, fields)
+	if id, ok := requestIDFromContext(request.Context()); ok {
+		record["requestId"] = id.String()
+	} else {
+		record["requestId"] = nil
+	}
+	record["sourceIp"] = clientIPKeyWithTrustedProxies(handler.trustedProxyHops)(request)
+	record["userId"] = fields["userId"]
+	if success, _ := fields["success"].(bool); success {
+		record["outcome"] = "success"
+	} else {
+		record["outcome"] = "failure"
+	}
+	_ = handler.logger.Event(eventName, record)
 }
 
 func safeReturnTo(value string) string {
