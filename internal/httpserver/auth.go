@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/bootdotdev/learn-web-security/internal/accounts"
@@ -16,6 +17,7 @@ import (
 	"github.com/bootdotdev/learn-web-security/internal/botdetection"
 	"github.com/bootdotdev/learn-web-security/internal/httpx"
 	"github.com/bootdotdev/learn-web-security/internal/logging"
+	"github.com/bootdotdev/learn-web-security/internal/observability"
 	"github.com/bootdotdev/learn-web-security/internal/templates"
 )
 
@@ -30,23 +32,27 @@ type authPage struct {
 }
 
 type authHandler struct {
-	accounts         *accounts.Store
-	renderer         *templates.Renderer
-	logger           *logging.Logger
-	mfa              *mfa.Store
-	passwordResets   *passwordreset.Store
-	appOrigin        string
-	trustedProxyHops int
+	accounts              *accounts.Store
+	renderer              *templates.Renderer
+	logger                *logging.Logger
+	mfa                   *mfa.Store
+	passwordResets        *passwordreset.Store
+	appOrigin             string
+	trustedProxyHops      int
+	failedLogins          *observability.AuthAlertThreshold
+	passwordResetRequests *observability.AuthAlertThreshold
 }
 
 func newAuthHandler(accountStore *accounts.Store, mfaStore *mfa.Store, passwordResetStore *passwordreset.Store, renderer *templates.Renderer, logger *logging.Logger, appOrigin string) *authHandler {
 	return &authHandler{
-		accounts:       accountStore,
-		renderer:       renderer,
-		logger:         logger,
-		mfa:            mfaStore,
-		passwordResets: passwordResetStore,
-		appOrigin:      appOrigin,
+		accounts:              accountStore,
+		renderer:              renderer,
+		logger:                logger,
+		mfa:                   mfaStore,
+		passwordResets:        passwordResetStore,
+		appOrigin:             appOrigin,
+		failedLogins:          observability.NewAuthAlertThreshold("failed_logins", 3, 5*time.Minute, logger),
+		passwordResetRequests: observability.NewAuthAlertThreshold("password_reset_requests", 3, 10*time.Minute, logger),
 	}
 }
 
@@ -304,19 +310,32 @@ func (handler *authHandler) internalError(responseWriter http.ResponseWriter, re
 func (handler *authHandler) logAuthenticationEvent(request *http.Request, eventName string, fields map[string]any) {
 	record := make(map[string]any, len(fields)+4)
 	maps.Copy(record, fields)
-	if id, ok := requestIDFromContext(request.Context()); ok {
-		record["requestId"] = id.String()
+
+	requestID, hasRequestID := requestIDFromContext(request.Context())
+	if hasRequestID {
+		record["requestId"] = requestID.String()
 	} else {
 		record["requestId"] = nil
 	}
-	record["sourceIp"] = clientIPKeyWithTrustedProxies(handler.trustedProxyHops)(request)
-	record["userId"] = fields["userId"]
-	if success, _ := fields["success"].(bool); success {
+	sourceIP := clientIPKeyWithTrustedProxies(handler.trustedProxyHops)(request)
+	record["sourceIp"] = sourceIP
+	userID := fields["userId"]
+	record["userId"] = userID
+	success, _ := fields["success"].(bool)
+	if success {
 		record["outcome"] = "success"
 	} else {
 		record["outcome"] = "failure"
 	}
+
 	_ = handler.logger.Event(eventName, record)
+
+	switch {
+	case eventName == "login_attempt" && !success:
+		handler.failedLogins.Record(requestID, sourceIP, userID)
+	case eventName == "password_reset_request":
+		handler.passwordResetRequests.Record(requestID, sourceIP, userID)
+	}
 }
 
 func safeReturnTo(value string) string {
